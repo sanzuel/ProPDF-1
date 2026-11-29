@@ -2052,17 +2052,20 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
   'use strict';
   const PDFJS_VERSION = '3.11.174';
   let currentFile = null;
+  let currentIsSaved = false;
   let currentUrl = null;
   let viewer = null;
   let opening = false;
   let homeStart = null;
+  let savedFiles = [];
+  let savedDbPromise = null;
 
   const css = document.createElement('style');
   css.textContent = `
     #propdf-viewer{position:fixed;inset:0;z-index:2147483000;display:none;flex-direction:column;background:#080e29;color:#f8fafc;overscroll-behavior:contain}
     #propdf-viewer.active{display:flex}
     #propdf-topbar{height:60px;min-height:60px;display:flex;align-items:center;gap:12px;padding:0 14px;background:#0b1230;border-bottom:1px solid rgba(255,255,255,.12)}
-    #propdf-back{width:42px;height:42px;border:1px solid rgba(255,255,255,.28);border-radius:50%;color:#fff;font-size:27px;line-height:1;background:transparent}
+    #propdf-back{width:42px;height:42px;border:1px solid rgba(255,255,255,.28);border-radius:50%;color:#fff;font-size:27px;line-height:1;background:transparent}#propdf-actions{display:flex;align-items:center;gap:8px}#propdf-save,#propdf-edit{width:40px;height:40px;border:1px solid rgba(255,255,255,.32);border-radius:50%;display:grid;place-items:center;background:transparent;color:#fff;font-size:22px}#propdf-save{color:#62e6ae}#propdf-saved-pdfs{display:flex;flex-direction:column;gap:11px;margin-top:11px}#propdf-saved-pdfs .propdf-row{height:86px;display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:24px;background:var(--surface,#202b40);color:#fff;text-align:left;width:100%;border:0}#propdf-saved-pdfs .propdf-row-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 19px/1.3 system-ui}#propdf-saved-pdfs .propdf-row-sub{display:block;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9ca9ba;font:14px system-ui}
     #propdf-filename{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 15px system-ui}
     #propdf-pages{font:600 12px system-ui;color:#aab5c8;white-space:nowrap}
     #propdf-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:12px 8px 28px;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
@@ -2078,9 +2081,10 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     viewer=document.createElement('section');
     viewer.id='propdf-viewer';
     viewer.setAttribute('aria-label','PDF Reader');
-    viewer.innerHTML='<div id="propdf-topbar"><button id="propdf-back" type="button" aria-label="Back to main page">‹</button><div id="propdf-filename">PDF Reader</div><div id="propdf-pages"></div></div><div id="propdf-scroll"><div id="propdf-pages-wrap"><div id="propdf-status">Choose a PDF using the pencil button.</div></div></div>';
+    viewer.innerHTML='<div id="propdf-topbar"><button id="propdf-back" type="button" aria-label="Back to main page">‹</button><div id="propdf-filename">PDF Reader</div><div id="propdf-pages"></div><div id="propdf-actions"><button id="propdf-save" type="button" aria-label="Save PDF" title="Save to main page">✓</button></div></div><div id="propdf-scroll"><div id="propdf-pages-wrap"><div id="propdf-status">Choose a PDF using the pencil button.</div></div></div>'; 
     document.body.appendChild(viewer);
     viewer.querySelector('#propdf-back').addEventListener('click',closeViewer);
+    viewer.querySelector('#propdf-save').addEventListener('click',()=>{if(currentIsSaved)openPicker();else saveCurrentPdf();});
     const scroller=viewer.querySelector('#propdf-scroll');
     let start=null;
     scroller.addEventListener('pointerdown',e=>{start={x:e.clientX,y:e.clientY};},{passive:true});
@@ -2091,6 +2095,57 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
       start=null;
     },{passive:true});
     scroller.addEventListener('pointercancel',()=>{start=null;},{passive:true});
+  }
+
+  function openSavedDb(){
+    if(savedDbPromise)return savedDbPromise;
+    savedDbPromise=new Promise((resolve,reject)=>{
+      const req=indexedDB.open('ProPDFLibrary',1);
+      req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('pdfs'))req.result.createObjectStore('pdfs',{keyPath:'id'});};
+      req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error('Could not open PDF library.'));
+    });
+    return savedDbPromise;
+  }
+  async function getSavedPdfs(){
+    try{const db=await openSavedDb();savedFiles=await new Promise((resolve,reject)=>{const tx=db.transaction('pdfs','readonly');const req=tx.objectStore('pdfs').getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error);});}catch(e){console.warn('ProPDF library unavailable',e);savedFiles=[];}
+    renderSavedRows();
+  }
+  async function saveCurrentPdf(){
+    if(!currentFile)return;
+    const button=viewer.querySelector('#propdf-save');if(button){button.disabled=true;button.textContent='…';}
+    try{
+      const db=await openSavedDb();
+      const item={id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),name:currentFile.name||'PDF Document',type:'application/pdf',size:currentFile.size||0,blob:currentFile,savedAt:Date.now()};
+      await new Promise((resolve,reject)=>{const tx=db.transaction('pdfs','readwrite');tx.objectStore('pdfs').put(item);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('Could not save this PDF.'));tx.onabort=()=>reject(tx.error||new Error('PDF save cancelled.'));});
+      savedFiles.push(item);currentIsSaved=true;renderSavedRows();
+      if(button){button.textContent='✎';button.setAttribute('aria-label','Edit PDF');button.title='Choose another PDF';}
+    }catch(e){window.alert('Could not save this PDF on the phone: '+(e.message||'Storage error'));}
+    finally{if(button){button.disabled=false;button.textContent='✓';}}
+  }
+  async function openSavedPdf(id){
+    const item=savedFiles.find(x=>x.id===id);if(!item||!item.blob)return;
+    const file=new File([item.blob],item.name,{type:'application/pdf'});openPdf(file,true);
+  }
+  function renderSavedRows(){
+    const home=document.querySelector('input[aria-label="Search notes"]');
+    const list=home&&home.closest('main')?.querySelector('.shared-list-card')?.parentElement;
+    if(!list)return;
+    let section=list.querySelector('#propdf-saved-pdfs');
+    if(!section){section=document.createElement('div');section.id='propdf-saved-pdfs';list.appendChild(section);}
+    const query=(home.value||'').trim().toLowerCase();
+    section.innerHTML='';
+    savedFiles.filter(item=>!query||item.name.toLowerCase().includes(query)).forEach(item=>{
+      const row=document.createElement('button');row.type='button';row.className='propdf-row';row.setAttribute('aria-label','Open PDF '+item.name);
+      const text=document.createElement('span');text.style.cssText='min-width:0;flex:1;overflow:hidden';
+      const title=document.createElement('span');title.className='propdf-row-title';title.textContent=item.name.replace(/\.pdf$/i,'');
+      const sub=document.createElement('span');sub.className='propdf-row-sub';sub.textContent='PDF Document';
+      text.append(title,sub);const dots=document.createElement('span');dots.textContent='⋮';dots.style.cssText='font-size:24px;color:#cbd5e1;padding:0 6px';row.append(text,dots);row.addEventListener('click',()=>openSavedPdf(item.id));section.appendChild(row);
+    });
+  }
+  function watchHomeList(){
+    const root=document.getElementById('root');if(!root)return;
+    const observer=new MutationObserver(()=>{const search=document.querySelector('input[aria-label="Search notes"]');const list=search&&search.closest('main')?.querySelector('.shared-list-card')?.parentElement;if(list&&!list.querySelector('#propdf-saved-pdfs'))renderSavedRows();});observer.observe(root,{childList:true,subtree:true});
+    document.addEventListener('input',e=>{if(e.target&&e.target.matches('input[aria-label="Search notes"]'))renderSavedRows();});
   }
 
   function loadPdfJs(){
@@ -2110,15 +2165,17 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     return window.__propdfPdfJsPromise;
   }
 
-  async function openPdf(file){
+  async function openPdf(file,isSaved=false){
     if(opening || !file)return;
     opening=true;
     ensureViewer();
     currentFile=file;
+    currentIsSaved=!!isSaved;
     if(currentUrl)URL.revokeObjectURL(currentUrl);
     currentUrl=URL.createObjectURL(file);
     viewer.classList.add('active');
     viewer.querySelector('#propdf-filename').textContent=file.name||'PDF Document';
+    const action=viewer.querySelector('#propdf-save');if(action){action.textContent=currentIsSaved?'✎':'✓';action.setAttribute('aria-label',currentIsSaved?'Edit PDF':'Save PDF');action.title=currentIsSaved?'Choose another PDF':'Save to main page';}
     viewer.querySelector('#propdf-pages').textContent='';
     const wrap=viewer.querySelector('#propdf-pages-wrap');
     wrap.innerHTML='<div id="propdf-status">Loading PDF…</div>';
@@ -2196,6 +2253,7 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
   },{capture:true,passive:true});
   document.addEventListener('pointercancel',()=>{homeStart=null;},{capture:true,passive:true});
   document.title='ProPDF - Drumwell PDF Reader';
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{watchHomeList();getSavedPdfs();});else{watchHomeList();getSavedPdfs();}
 })();
 </script>
 </body>
