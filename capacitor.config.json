@@ -1,0 +1,8 @@
+{
+  "appId": "com.drumwell.gignotes",
+  "appName": "ProPDF",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
