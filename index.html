@@ -2081,6 +2081,8 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
   let homeSwipeDragging = false;
   let viewerSwipeStart = null;
   let savedFiles = [];
+  let pdfZoomScale = 1;
+  let zoomTouchState = null;
   let savedDbPromise = null;
 
   const css = document.createElement('style');
@@ -2102,9 +2104,9 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     #propdf-back{width:42px;height:42px;border:1px solid rgba(255,255,255,.28);border-radius:50%;color:#fff;font-size:27px;line-height:1;background:transparent}#propdf-actions{display:flex;align-items:center;gap:8px}#propdf-save,#propdf-edit{width:40px;height:40px;border:1px solid rgba(255,255,255,.32);border-radius:50%;display:grid;place-items:center;background:transparent;color:#fff;font-size:22px}#propdf-save{color:#62e6ae}#propdf-saved-pdfs{display:flex;flex-direction:column;gap:11px;margin-top:11px}#propdf-saved-pdfs .propdf-row{height:86px;display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:24px;background:var(--surface,#202b40);color:#fff;text-align:left;width:100%;border:0}#propdf-saved-pdfs .propdf-row-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 19px/1.3 system-ui}#propdf-saved-pdfs .propdf-row-sub{display:block;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9ca9ba;font:14px system-ui}
     #propdf-filename{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 15px system-ui}
     #propdf-pages{font:600 12px system-ui;color:#aab5c8;white-space:nowrap}
-    #propdf-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:12px 8px 28px;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
-    #propdf-pages-wrap{display:flex;flex-direction:column;align-items:center;gap:12px}
-    #propdf-pages-wrap canvas{display:block;max-width:100%;height:auto!important;background:#fff;box-shadow:0 5px 22px rgba(0,0,0,.35)}
+    #propdf-scroll{flex:1;min-height:0;overflow:auto;padding:12px 8px 28px;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+    #propdf-pages-wrap{display:flex;flex-direction:column;align-items:center;gap:12px;min-width:100%;width:max-content}
+    #propdf-pages-wrap canvas{display:block;max-width:none;height:auto!important;background:#fff;box-shadow:0 5px 22px rgba(0,0,0,.35)}
     #propdf-status{padding:22px;text-align:center;color:#cbd5e1;font:14px/1.5 system-ui}
     #propdf-viewer *{box-sizing:border-box}
   `;
@@ -2121,7 +2123,7 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     viewer.querySelector('#propdf-save').addEventListener('click',()=>{if(currentIsSaved)openPicker();else saveCurrentPdf();});
     const scroller=viewer.querySelector('#propdf-scroll');
     scroller.addEventListener('pointerdown',e=>{
-      if(e.target.closest('button'))return;
+      if(e.target.closest('button') || pdfZoomScale>1.01 || e.pointerType==='touch' && zoomTouchState && zoomTouchState.pinch)return;
       viewerSwipeStart={x:e.clientX,y:e.clientY,locked:false};
     },{passive:true});
     scroller.addEventListener('pointermove',e=>{
@@ -2141,6 +2143,49 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     };
     scroller.addEventListener('pointerup',finishViewerSwipe,{passive:true});
     scroller.addEventListener('pointercancel',()=>{viewerSwipeStart=null;viewer.classList.remove('dragging');viewer.style.transform='translateX(0)';},{passive:true});
+    // Pinch to zoom; when zoomed in, one finger pans the enlarged PDF.
+    const distance=(a,b)=>Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+    const applyZoom=next=>{
+      const old=pdfZoomScale;pdfZoomScale=Math.max(1,Math.min(4,next));
+      const wrap=viewer.querySelector('#propdf-pages-wrap');
+      if(!wrap)return;
+      const canvases=[...wrap.querySelectorAll('canvas')];
+      let maxWidth=0;
+      canvases.forEach(canvas=>{
+        const w=Number(canvas.dataset.baseWidth||canvas.width),h=Number(canvas.dataset.baseHeight||canvas.height);
+        canvas.style.width=(w*pdfZoomScale)+'px';canvas.style.height=(h*pdfZoomScale)+'px';
+        maxWidth=Math.max(maxWidth,w*pdfZoomScale);
+      });
+      wrap.style.width=Math.max(scroller.clientWidth-16,maxWidth)+'px';
+      wrap.style.alignItems='center';
+      scroller.style.touchAction=pdfZoomScale>1.01?'none':'pan-y';
+      if(pdfZoomScale===1){scroller.scrollLeft=0;wrap.style.width='max-content';}
+    };
+    scroller.addEventListener('touchstart',e=>{
+      if(e.touches.length===2){
+        viewerSwipeStart=null;
+        zoomTouchState={pinch:true,startDistance:distance(e.touches[0],e.touches[1]),startScale:pdfZoomScale,lastX:0,lastY:0};
+      }else if(e.touches.length===1 && pdfZoomScale>1.01){
+        viewerSwipeStart=null;
+        zoomTouchState={pinch:false,lastX:e.touches[0].clientX,lastY:e.touches[0].clientY};
+      }
+    },{passive:true});
+    scroller.addEventListener('touchmove',e=>{
+      if(!zoomTouchState)return;
+      if(zoomTouchState.pinch && e.touches.length>=2){
+        e.preventDefault();
+        const ratio=distance(e.touches[0],e.touches[1])/Math.max(1,zoomTouchState.startDistance);
+        applyZoom(zoomTouchState.startScale*ratio);
+      }else if(!zoomTouchState.pinch && e.touches.length===1 && pdfZoomScale>1.01){
+        e.preventDefault();
+        const t=e.touches[0],dx=zoomTouchState.lastX-t.clientX,dy=zoomTouchState.lastY-t.clientY;
+        scroller.scrollLeft+=dx;scroller.scrollTop+=dy;
+        zoomTouchState.lastX=t.clientX;zoomTouchState.lastY=t.clientY;
+      }
+    },{passive:false});
+    const clearZoomTouch=()=>{zoomTouchState=null;};
+    scroller.addEventListener('touchend',clearZoomTouch,{passive:true});
+    scroller.addEventListener('touchcancel',clearZoomTouch,{passive:true});
   }
 
   function openSavedDb(){
@@ -2287,6 +2332,7 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     ensureViewer();
     currentFile=file;
     currentIsSaved=!!isSaved;
+    pdfZoomScale=1;zoomTouchState=null;
     if(currentUrl)URL.revokeObjectURL(currentUrl);
     currentUrl=URL.createObjectURL(file);
     viewer.classList.add('active');
@@ -2313,6 +2359,8 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
         canvas.height=Math.ceil(viewport.height*ratio);
         canvas.style.width=Math.ceil(viewport.width)+'px';
         canvas.style.height=Math.ceil(viewport.height)+'px';
+        canvas.dataset.baseWidth=String(Math.ceil(viewport.width));
+        canvas.dataset.baseHeight=String(Math.ceil(viewport.height));
         canvas.setAttribute('aria-label','PDF page '+n);
         wrap.appendChild(canvas);
         await page.render({canvasContext:canvas.getContext('2d'),viewport:page.getViewport({scale:scale*ratio})}).promise;
@@ -2351,10 +2399,23 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     input.click();
   }
 
+  // Replace the home-page pencil glyph with a plus sign while preserving its picker action.
+  function setHomeAddIcon(){
+    const button=document.querySelector('button[aria-label="Add note"]');
+    if(button && button.dataset.proPdfPlus!=='1'){
+      button.dataset.proPdfPlus='1';
+      button.innerHTML='<span aria-hidden="true" style="font:400 30px/1 system-ui">+</span>';
+      button.setAttribute('title','Add PDF');
+    }
+  }
+  const homeIconObserver=new MutationObserver(setHomeAddIcon);
+  if(document.getElementById('root'))homeIconObserver.observe(document.getElementById('root'),{childList:true,subtree:true});
+  setHomeAddIcon();
+
   // The original home-screen pencil button already has this exact accessible label.
   document.addEventListener('click',event=>{
     const button=event.target&&event.target.closest&&event.target.closest('button[aria-label="Add note"]');
-    if(button){event.preventDefault();event.stopImmediatePropagation();openPicker();}
+    if(button){event.preventDefault();event.stopImmediatePropagation();button.innerHTML='<span aria-hidden="true" style="font:400 30px/1 system-ui">+</span>';button.setAttribute('title','Add PDF');openPicker();}
   },true);
 
   // Swipe right from the home screen to reveal the last PDF without reloading it.
