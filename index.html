@@ -2498,6 +2498,34 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     homeSwipeDragging=false;
   },{capture:true,passive:true});
   document.addEventListener('pointercancel',()=>{homeStart=null;homeSwipeDragging=false;if(viewer&&viewer.classList.contains('active')&&viewer.style.transform.includes('-')){viewer.classList.remove('dragging');viewer.style.transform='translateX(-100%)';window.setTimeout(()=>closeViewer(),230);}},{capture:true,passive:true});
+  // Legacy Set A entries may contain a marker instead of opening the saved PDF.
+  // Resolve that marker against the ProPDF IndexedDB library and launch the real PDF viewer.
+  let lastResolvedPdfMarker = '';
+  let resolvingPdfMarker = false;
+  async function resolveLegacyPdfMarker(){
+    if(resolvingPdfMarker || !document.body || (viewer && viewer.classList.contains('active'))) return;
+    const match=(document.body.innerText||'').match(/\[\[PROPDF_FILE:([A-Za-z0-9_-]+)\]\]/);
+    if(!match || match[1]===lastResolvedPdfMarker) return;
+    resolvingPdfMarker=true;
+    lastResolvedPdfMarker=match[1];
+    try{
+      if(!savedFiles.length) await getSavedPdfs();
+      const item=savedFiles.find(entry=>entry.id===match[1]);
+      if(item && item.blob){ await openSavedPdf(item.id); }
+      else{
+        lastResolvedPdfMarker='';
+        window.alert('This Set A entry points to a PDF that is not saved in the ProPDF library. Please import and Save the PDF again from the Main Page, then add it to Set A.');
+      }
+    }catch(error){
+      lastResolvedPdfMarker='';
+      window.alert('Could not open the saved PDF: '+(error.message||'Storage error'));
+    }finally{resolvingPdfMarker=false;}
+  }
+  const legacyPdfMarkerObserver=new MutationObserver(()=>{void resolveLegacyPdfMarker();});
+  if(document.body) legacyPdfMarkerObserver.observe(document.body,{childList:true,subtree:true,characterData:true});
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{void resolveLegacyPdfMarker();});
+  else void resolveLegacyPdfMarker();
+
   document.title='ProPDF - Drumwell PDF Reader';
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{watchHomeList();getSavedPdfs();});else{watchHomeList();getSavedPdfs();}
 })();
