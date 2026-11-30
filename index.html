@@ -2192,42 +2192,17 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     try{const db=await openSavedDb();savedFiles=await new Promise((resolve,reject)=>{const tx=db.transaction('pdfs','readonly');const req=tx.objectStore('pdfs').getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error);});}catch(e){console.warn('ProPDF library unavailable',e);savedFiles=[];}
     renderSavedRows();
   }
-  async function getPdfFingerprint(file){
-    const bytes=await file.arrayBuffer();
-    if(globalThis.crypto?.subtle){
-      const digest=await crypto.subtle.digest('SHA-256',bytes);
-      return [...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join('');
-    }
-    // Offline fallback: stable size/name signature when WebCrypto is unavailable.
-    return 'fallback:'+String(file.size||0)+':'+String(file.name||'').toLowerCase();
-  }
   async function saveCurrentPdf(){
     if(!currentFile)return;
     const button=viewer.querySelector('#propdf-save');if(button){button.disabled=true;button.textContent='…';}
     try{
       const db=await openSavedDb();
-      const fingerprint=await getPdfFingerprint(currentFile);
-      const item={id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),name:currentFile.name||'PDF Document',type:'application/pdf',size:currentFile.size||0,blob:currentFile,fingerprint,savedAt:Date.now()};
-      let duplicate=null;
-      await new Promise((resolve,reject)=>{
-        const tx=db.transaction('pdfs','readwrite');const store=tx.objectStore('pdfs');
-        const req=store.getAll();
-        req.onsuccess=()=>{
-          const found=(req.result||[]).find(x=>x.fingerprint===fingerprint || (!x.fingerprint && x.name===item.name && x.size===item.size));
-          if(found){duplicate=found;return;}
-          store.add(item);
-        };
-        req.onerror=()=>reject(req.error||new Error('Could not check existing PDFs.'));
-        tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('Could not save this PDF.'));tx.onabort=()=>reject(tx.error||new Error('PDF save cancelled.'));
-      });
-      if(duplicate){
-        currentIsSaved=true;
-        window.alert('This PDF is already in your ProPDF library. Hindi na ito dodoble.');
-        await getSavedPdfs();
-      }else{savedFiles.push(item);currentIsSaved=true;renderSavedRows();}
+      const item={id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),name:currentFile.name||'PDF Document',type:'application/pdf',size:currentFile.size||0,blob:currentFile,savedAt:Date.now()};
+      await new Promise((resolve,reject)=>{const tx=db.transaction('pdfs','readwrite');tx.objectStore('pdfs').put(item);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('Could not save this PDF.'));tx.onabort=()=>reject(tx.error||new Error('PDF save cancelled.'));});
+      savedFiles.push(item);currentIsSaved=true;renderSavedRows();
       if(button){button.textContent='✎';button.setAttribute('aria-label','Edit PDF');button.title='Choose another PDF';}
     }catch(e){window.alert('Could not save this PDF on the phone: '+(e.message||'Storage error'));}
-    finally{if(button){button.disabled=false;}}
+    finally{if(button){button.disabled=false;button.textContent='✓';}}
   }
   async function openSavedPdf(id){
     const item=savedFiles.find(x=>x.id===id);if(!item||!item.blob)return;
