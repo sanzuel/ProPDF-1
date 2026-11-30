@@ -2132,8 +2132,31 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     const finishPinch=()=>{pinchStartDistance=0;};
     scroller.addEventListener('touchend',finishPinch,{passive:true});
     scroller.addEventListener('touchcancel',finishPinch,{passive:true});
+    let pdfTouchStart=null;
+    scroller.addEventListener('touchstart',e=>{
+      if(e.touches.length!==1||!currentFile)return;
+      const t=e.touches[0];pdfTouchStart={x:t.clientX,y:t.clientY,locked:false};
+    },{passive:true});
+    scroller.addEventListener('touchmove',e=>{
+      if(!pdfTouchStart||e.touches.length!==1)return;
+      const t=e.touches[0],dx=t.clientX-pdfTouchStart.x,dy=t.clientY-pdfTouchStart.y;
+      if(!pdfTouchStart.locked){
+        if(Math.abs(dx)<10&&Math.abs(dy)<10)return;
+        if(Math.abs(dx)<=Math.abs(dy)*1.3){pdfTouchStart=null;return;}
+        pdfTouchStart.locked=true;viewer.classList.add('dragging');
+      }
+      if(dx<0){e.preventDefault();viewer.style.transform=`translateX(${Math.max(-window.innerWidth,dx)}px)`;}
+    },{passive:false});
+    scroller.addEventListener('touchend',e=>{
+      if(!pdfTouchStart)return;
+      const t=e.changedTouches[0],dx=t.clientX-pdfTouchStart.x,dy=t.clientY-pdfTouchStart.y,locked=pdfTouchStart.locked;pdfTouchStart=null;
+      if(!locked)return;viewer.classList.remove('dragging');
+      if(dx < -Math.max(90,window.innerWidth*.22)&&Math.abs(dx)>Math.abs(dy)*1.3){viewer.style.transform='translateX(-100%)';window.setTimeout(()=>{closeViewer();viewer.style.transform='translateX(0)';},230);}
+      else viewer.style.transform='translateX(0)';
+    },{passive:true});
+    scroller.addEventListener('touchcancel',()=>{pdfTouchStart=null;viewer.classList.remove('dragging');viewer.style.transform='translateX(0)';},{passive:true});
     scroller.addEventListener('pointerdown',e=>{
-      if(e.pointerType==='touch'&&e.isPrimary===false)return;
+      if(e.pointerType==='touch')return;
       if(e.target.closest('button'))return;
       viewerSwipeStart={x:e.clientX,y:e.clientY,locked:false};
     },{passive:true});
@@ -2230,7 +2253,7 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     if(!section){section=document.createElement('div');section.id='propdf-saved-pdfs';list.appendChild(section);}
     const query=(home.value||'').trim().toLowerCase();
     section.innerHTML='';
-    savedFiles.filter(item=>!query||(item.name||'').toLowerCase().includes(query)).forEach(item=>{
+    [...savedFiles].sort((a,b)=>(a.name||'').localeCompare(b.name||'',undefined,{numeric:true,sensitivity:'base'})).filter(item=>!query||(item.name||'').toLowerCase().includes(query)).forEach(item=>{
       const row=document.createElement('div');row.className='propdf-row';
       const main=document.createElement('button');main.type='button';main.className='propdf-row-main';main.setAttribute('aria-label','Open PDF '+item.name);
       const text=document.createElement('span');text.style.cssText='min-width:0;flex:1;overflow:hidden';
@@ -2341,50 +2364,57 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     if(button){event.preventDefault();event.stopImmediatePropagation();openPicker();}
   },true);
 
-  // Swipe right from the home screen to reveal the last PDF without reloading it.
-  // Android touch gestures use Touch Events so the browser cannot swallow the horizontal drag.
-  let homeTouchStart=null,homeTouchDragging=false;
+  // Native touch gesture: swipe right on the home screen to reveal the last PDF.
+  let homeTouchStart=null;
   document.addEventListener('touchstart',event=>{
     if(!currentFile||(viewer&&viewer.classList.contains('active'))||event.touches.length!==1)return;
-    const t=event.touches[0];homeTouchStart={x:t.clientX,y:t.clientY,locked:false};homeTouchDragging=false;
+    const t=event.touches[0];homeTouchStart={x:t.clientX,y:t.clientY,locked:false};
   },{capture:true,passive:true});
   document.addEventListener('touchmove',event=>{
     if(!homeTouchStart||!currentFile||event.touches.length!==1)return;
     const t=event.touches[0],dx=t.clientX-homeTouchStart.x,dy=t.clientY-homeTouchStart.y;
-    if(!homeTouchStart.locked){if(Math.abs(dx)<10&&Math.abs(dy)<10)return;if(dx<=0||Math.abs(dx)<Math.abs(dy)*1.25){homeTouchStart=null;return;}homeTouchStart.locked=true;homeTouchDragging=true;ensureViewer();viewer.classList.add('active','dragging');}
-    if(homeTouchDragging){viewer.style.transform=`translateX(${-Math.max(0,window.innerWidth-dx)}px)`;event.preventDefault();}
+    if(!homeTouchStart.locked){
+      if(Math.abs(dx)<10&&Math.abs(dy)<10)return;
+      if(dx<=0||Math.abs(dx)<=Math.abs(dy)*1.3){homeTouchStart=null;return;}
+      homeTouchStart.locked=true;homeSwipeDragging=true;ensureViewer();viewer.classList.add('active','dragging');
+    }
+    if(homeTouchStart.locked){event.preventDefault();viewer.style.transform=`translateX(${-Math.max(0,window.innerWidth-dx)}px)`;}
   },{capture:true,passive:false});
   document.addEventListener('touchend',event=>{
     if(!homeTouchStart)return;
     const t=event.changedTouches[0],dx=t.clientX-homeTouchStart.x,dy=t.clientY-homeTouchStart.y,locked=homeTouchStart.locked;homeTouchStart=null;
-    if(!locked)return;
-    if(viewer)viewer.classList.remove('dragging');
-    if(viewer&&dx>Math.max(90,window.innerWidth*.22)&&Math.abs(dx)>Math.abs(dy)*1.25){viewer.style.transform='translateX(0)';}
-    else if(viewer){viewer.style.transform='translateX(-100%)';window.setTimeout(()=>closeViewer(),230);}
-    homeTouchDragging=false;
+    if(!locked){homeSwipeDragging=false;return;}
+    if(!viewer)return;viewer.classList.remove('dragging');
+    if(dx>Math.max(90,window.innerWidth*.22)&&Math.abs(dx)>Math.abs(dy)*1.3){viewer.style.transform='translateX(0)';}
+    else{viewer.style.transform='translateX(-100%)';window.setTimeout(()=>closeViewer(),230);}
+    homeSwipeDragging=false;
   },{capture:true,passive:true});
-  document.addEventListener('touchcancel',()=>{homeTouchStart=null;homeTouchDragging=false;if(viewer&&viewer.classList.contains('active')&&viewer.style.transform.includes('-')){viewer.classList.remove('dragging');viewer.style.transform='translateX(-100%)';window.setTimeout(()=>closeViewer(),230);}},{capture:true,passive:true});
-  // Keep pointer support for mouse/stylus; touch is handled above to avoid duplicate gestures.
+  document.addEventListener('touchcancel',()=>{homeTouchStart=null;homeSwipeDragging=false;if(viewer&&viewer.classList.contains('active')&&viewer.classList.contains('dragging')){viewer.classList.remove('dragging');viewer.style.transform='translateX(0)';}},{capture:true,passive:true});
+
+  // Swipe right from the home screen to reveal the last PDF without reloading it.
   document.addEventListener('pointerdown',event=>{
-    if(event.pointerType==='touch'||!currentFile||(viewer&&viewer.classList.contains('active')))return;
+    if(event.pointerType==='touch')return;
+    if(!currentFile|| (viewer&&viewer.classList.contains('active')))return;
     homeStart={x:event.clientX,y:event.clientY,locked:false};homeSwipeDragging=false;
   },{capture:true,passive:true});
   document.addEventListener('pointermove',event=>{
-    if(event.pointerType==='touch'||!homeStart||!currentFile||((viewer&&viewer.classList.contains('active'))&&!homeSwipeDragging))return;
+    if(event.pointerType==='touch')return;
+    if(!homeStart||!currentFile||((viewer&&viewer.classList.contains('active'))&&!homeSwipeDragging))return;
     const dx=event.clientX-homeStart.x,dy=event.clientY-homeStart.y;
-    if(!homeStart.locked){if(Math.abs(dx)<8&&Math.abs(dy)<8)return;if(dx<=0||Math.abs(dx)<Math.abs(dy)*1.25){homeStart=null;return;}homeStart.locked=true;homeSwipeDragging=true;ensureViewer();viewer.classList.add('active','dragging');}
-    viewer.style.transform=`translateX(${-Math.max(0,window.innerWidth-dx)}px)`;
+    if(!homeStart.locked){if(Math.abs(dx)<8&&Math.abs(dy)<8)return;if(dx<=0||Math.abs(dx)<Math.abs(dy)*1.25){homeStart=null;return;}homeStart.locked=true;homeSwipeDragging=true;ensureViewer();viewer.classList.add('active','dragging');viewer.style.transform=`translateX(${-Math.max(0,window.innerWidth-dx)}px)`;}
+    else viewer.style.transform=`translateX(${-Math.max(0,window.innerWidth-dx)}px)`;
   },{capture:true,passive:true});
   document.addEventListener('pointerup',event=>{
-    if(event.pointerType==='touch'||!homeStart)return;
+    if(event.pointerType==='touch')return;
+    if(!homeStart)return;
     const dx=event.clientX-homeStart.x,dy=event.clientY-homeStart.y,locked=homeStart.locked;homeStart=null;
-    if(!locked)return;
+    if(!locked){if(!currentFile&&homeSwipeDragging)return;return;}
     if(!viewer)return;viewer.classList.remove('dragging');
     if(dx>Math.max(90,window.innerWidth*.22)&&Math.abs(dx)>Math.abs(dy)*1.25){viewer.style.transform='translateX(0)';}
     else{viewer.style.transform='translateX(-100%)';window.setTimeout(()=>closeViewer(),230);}
     homeSwipeDragging=false;
   },{capture:true,passive:true});
-  document.addEventListener('pointercancel',event=>{if(event.pointerType==='touch')return;homeStart=null;homeSwipeDragging=false;if(viewer&&viewer.classList.contains('active')&&viewer.style.transform.includes('-')){viewer.classList.remove('dragging');viewer.style.transform='translateX(-100%)';window.setTimeout(()=>closeViewer(),230);}},{capture:true,passive:true});
+  document.addEventListener('pointercancel',()=>{homeStart=null;homeSwipeDragging=false;if(viewer&&viewer.classList.contains('active')&&viewer.style.transform.includes('-')){viewer.classList.remove('dragging');viewer.style.transform='translateX(-100%)';window.setTimeout(()=>closeViewer(),230);}},{capture:true,passive:true});
   document.title='ProPDF - Drumwell PDF Reader';
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{watchHomeList();getSavedPdfs();});else{watchHomeList();getSavedPdfs();}
 })();
