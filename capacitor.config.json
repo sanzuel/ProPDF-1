@@ -1,0 +1,8 @@
+{
+  "appId": "com.drumwell.propdf",
+  "appName": "ProPDF",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
