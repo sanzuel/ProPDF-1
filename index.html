@@ -2087,6 +2087,9 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
 
   const css = document.createElement('style');
   css.textContent = `
+    /* Keep horizontal swipes available to the app on every home-page card/title,
+       while preserving normal vertical page scrolling. */
+    #root, #root *{touch-action:pan-y !important;-webkit-tap-highlight-color:transparent}
     #propdf-viewer{position:fixed;inset:0;z-index:2147483000;display:none;flex-direction:column;background:#080e29;color:#f8fafc;overscroll-behavior:contain}
     #propdf-viewer.active{display:flex}
     #propdf-viewer{transform:translateX(0);transition:transform 220ms cubic-bezier(.2,.75,.25,1);will-change:transform}
