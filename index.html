@@ -2245,6 +2245,16 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     });
     menu.append(rename,remove);document.body.append(backdrop,menu);
   }
+  // Always display the saved PDF library in natural A-Z order.
+  // Work on a copy so Set A / Setlist manual ordering is never changed.
+  function getAlphabeticalSavedFiles(){
+    const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:'base'});
+    return [...savedFiles].sort((a,b)=>{
+      const nameA=(a.name||'PDF Document').replace(/\\.pdf$/i,'').trim();
+      const nameB=(b.name||'PDF Document').replace(/\\.pdf$/i,'').trim();
+      return collator.compare(nameA,nameB);
+    });
+  }
   function renderSavedRows(){
     const home=document.querySelector('input[aria-label="Search notes"]');
     const list=home&&home.closest('main')?.querySelector('.shared-list-card')?.parentElement;
@@ -2253,7 +2263,7 @@ Outro: …`,rows:10,className:"mt-2 w-full border-b-2 border-[var(--mint)]/30 bg
     if(!section){section=document.createElement('div');section.id='propdf-saved-pdfs';list.appendChild(section);}
     const query=(home.value||'').trim().toLowerCase();
     section.innerHTML='';
-    [...savedFiles].sort((a,b)=>(a.name||'').localeCompare(b.name||'',undefined,{numeric:true,sensitivity:'base'})).filter(item=>!query||(item.name||'').toLowerCase().includes(query)).forEach(item=>{
+    getAlphabeticalSavedFiles().filter(item=>!query||(item.name||'').toLowerCase().includes(query)).forEach(item=>{
       const row=document.createElement('div');row.className='propdf-row';
       const main=document.createElement('button');main.type='button';main.className='propdf-row-main';main.setAttribute('aria-label','Open PDF '+item.name);
       const text=document.createElement('span');text.style.cssText='min-width:0;flex:1;overflow:hidden';
